@@ -1,5 +1,6 @@
 package com.app.shecare.entity;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDateTime;
@@ -22,6 +23,9 @@ public class NotificationEntity {
     private String type;
     private String screen;
     private String postId;
+
+    @JsonProperty("isRead")
     private boolean isRead;
+
     private LocalDateTime createdAt;
 }

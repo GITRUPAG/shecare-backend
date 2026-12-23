@@ -9,12 +9,16 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.app.shecare.dto.CycleCalendarResponse;
 import com.app.shecare.dto.HealthAlert;
 import com.app.shecare.dto.PcosPredictionRequest;
 import com.app.shecare.dto.PcosSymptomRequest;
 import com.app.shecare.dto.PeriodLogRequest;
+import com.app.shecare.dto.ai.PeriodDatesRequest;
+import com.app.shecare.dto.ai.PeriodEntry;
 import com.app.shecare.entity.PeriodLog;
 import com.app.shecare.entity.PeriodPrediction;
 import com.app.shecare.entity.Profile;
@@ -24,6 +28,7 @@ import com.app.shecare.repository.PeriodPredictionRepository;
 import com.app.shecare.repository.ProfileRepository;
 
 import lombok.RequiredArgsConstructor;
+import com.fasterxml.jackson.databind.JsonNode;
 
 @Service
 @RequiredArgsConstructor
@@ -32,6 +37,7 @@ public class PeriodService {
     private final PeriodLogRepository periodLogRepository;
     private final PeriodPredictionRepository predictionRepository;
     private final AiPredictionService aiPredictionService;
+    private final AiService aiService;
     private final ProfileRepository profileRepository;
     private final ProfileService profileService;
 
@@ -53,6 +59,8 @@ public class PeriodService {
 
     // ─── CREATE new period log ────────────────────────────────────────────────
     public Object addPeriodLog(User user, PeriodLogRequest request) {
+
+        validateNoPeriodOverlap(user, request, null);
 
         PeriodLog log = PeriodLog.builder()
                 .startDate(request.getStartDate())
@@ -79,6 +87,8 @@ public class PeriodService {
             throw new RuntimeException("You are not allowed to edit this log.");
         }
 
+        validateNoPeriodOverlap(user, request, id);
+
         log.setStartDate(request.getStartDate());
         log.setEndDate(request.getEndDate());
         log.setDuration(
@@ -89,6 +99,20 @@ public class PeriodService {
         periodLogRepository.save(log);
 
         return refreshPrediction(user, log);
+    }
+
+    private void validateNoPeriodOverlap(User user, PeriodLogRequest request, Long excludedId) {
+        if (request == null || !request.isPeriodRangeValid()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Period dates are invalid");
+        }
+        boolean overlaps = periodLogRepository.findByUserOrderByStartDateDesc(user).stream()
+                .filter(existing -> excludedId == null || !existing.getId().equals(excludedId))
+                .anyMatch(existing -> !request.getEndDate().isBefore(existing.getStartDate())
+                        && !request.getStartDate().isAfter(existing.getEndDate()));
+        if (overlaps) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Period dates overlap an existing logged period");
+        }
     }
 
     // ─── DELETE period log ────────────────────────────────────────────────────
@@ -128,47 +152,61 @@ public class PeriodService {
         List<PeriodLog> sorted = new ArrayList<>(logs);
     sorted.sort(Comparator.comparing(PeriodLog::getStartDate));
 
-    List<Map<String, String>> periods = new ArrayList<>();
+        List<PeriodEntry> periods = new ArrayList<>();
     for (PeriodLog l : sorted) {
-        Map<String, String> entry = new HashMap<>();
-        entry.put("start", l.getStartDate().toString());
-        entry.put("end",   l.getEndDate().toString());
+        PeriodEntry entry = new PeriodEntry();
+        entry.setStart(l.getStartDate());
+        entry.setEnd(l.getEndDate());
         periods.add(entry);
     }
 
-    Map<String, Object> aiRequest = new HashMap<>();
-    aiRequest.put("periods",    periods);
-    aiRequest.put("num_cycles", 3);
+    PeriodDatesRequest aiRequest = new PeriodDatesRequest();
+    aiRequest.setPeriods(periods);
+    aiRequest.setNumCycles(3);
 
-        Object prediction = aiPredictionService.predictFromDates(aiRequest);
+        JsonNode prediction = aiService.predictFromDates(aiRequest);
 
         try {
-            Map<String, Object> result     = (Map<String, Object>) prediction;
-            Map<String, Object> nextPeriod = (Map<String, Object>) result.get("next_period");
+            JsonNode nextPeriod = prediction.path("next_period");
+            JsonNode firstCycle = prediction.path("upcoming_cycles").path(0);
+            JsonNode phases = firstCycle.path("phases");
+            JsonNode ovulation = phases.path("ovulation");
+            JsonNode fertile = phases.path("fertile_window");
 
-            String start = (String) nextPeriod.get("predicted_start");
-            String end   = (String) nextPeriod.get("predicted_end");
-
-            List<Map<String, Object>> cycles = (List<Map<String, Object>>) result.get("upcoming_cycles");
-            Map<String, Object> firstCycle   = cycles.get(0);
-            Map<String, Object> phases       = (Map<String, Object>) firstCycle.get("phases");
-            Map<String, Object> ovulation    = (Map<String, Object>) phases.get("ovulation");
-            Map<String, Object> fertile      = (Map<String, Object>) phases.get("fertile_window");
-            Double cycleLength               = Double.valueOf(firstCycle.get("predicted_cycle_length").toString());
+            String start = nextPeriod.path("predicted_start").asText(null);
+            String earliestStart = nextPeriod.path("predicted_start_earliest").asText(null);
+            String latestStart = nextPeriod.path("predicted_start_latest").asText(null);
+            String end = nextPeriod.path("predicted_end").asText(null);
+            String ovulationDay = ovulation.path("day").asText(null);
+            String fertileStart = fertile.path("start").asText(null);
+            String fertileEnd = fertile.path("end").asText(null);
+            JsonNode lengthNode = firstCycle.path("predicted_cycle_length");
+            JsonNode ciLowNode = nextPeriod.path("ci_95_low_cycle_days");
+            JsonNode ciHighNode = nextPeriod.path("ci_95_high_cycle_days");
+            if (start == null || earliestStart == null || latestStart == null || end == null
+                    || ovulationDay == null || fertileStart == null || fertileEnd == null
+                    || !lengthNode.isNumber() || !ciLowNode.isNumber() || !ciHighNode.isNumber()) {
+                throw new IllegalStateException("AI prediction response is missing required fields");
+            }
+            double cycleLength = lengthNode.asDouble();
 
             PeriodPrediction predictionEntity = PeriodPrediction.builder()
                     .predictedStartDate(LocalDate.parse(start))
                     .predictedEndDate(LocalDate.parse(end))
-                    .ovulationDay(LocalDate.parse((String) ovulation.get("day")))
-                    .fertileStart(LocalDate.parse((String) fertile.get("start")))
-                    .fertileEnd(LocalDate.parse((String) fertile.get("end")))
+                    .predictedStartEarliest(LocalDate.parse(earliestStart))
+                    .predictedStartLatest(LocalDate.parse(latestStart))
+                    .ovulationDay(LocalDate.parse(ovulationDay))
+                    .fertileStart(LocalDate.parse(fertileStart))
+                    .fertileEnd(LocalDate.parse(fertileEnd))
                     .predictedCycleLength(cycleLength)
+                    .cycleLengthCiLow(ciLowNode.asDouble())
+                    .cycleLengthCiHigh(ciHighNode.asDouble())
                     .user(user)
                     .build();
 
             predictionRepository.save(predictionEntity);
 
-        } catch (ClassCastException | NullPointerException | IndexOutOfBoundsException e) {
+        } catch (RuntimeException e) {
             throw new RuntimeException("AI prediction response format unexpected: " + e.getMessage());
         }
 

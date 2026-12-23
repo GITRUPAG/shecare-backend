@@ -21,7 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class EmailService {
 
-    @Value("${sendgrid.api-key}")
+    @Value("${sendgrid.api-key:}")
     private String sendGridApiKey;
 
     private static final String FROM_EMAIL = "support@shecare.fit";
@@ -32,11 +32,15 @@ public class EmailService {
 
     @PostConstruct
     public void init() {
-        this.sendGrid = new SendGrid(sendGridApiKey); // ✅ created once
+        if (sendGridApiKey != null && !sendGridApiKey.isBlank()) {
+            this.sendGrid = new SendGrid(sendGridApiKey);
+        } else {
+            log.warn("SendGrid API key missing — email sending disabled");
+        }
     }
 
     // ─── WELCOME EMAIL ────────────────────────────────────────────────────────
-    @Async
+    @Async("notificationExecutor")
     public void sendWelcomeEmail(String toEmail, String userName) {
         if (toEmail == null || toEmail.isBlank()) return;
         sendEmail(
@@ -47,7 +51,7 @@ public class EmailService {
     }
 
     // ─── PASSWORD RESET EMAIL ─────────────────────────────────────────────────
-    @Async
+    @Async("notificationExecutor")
     public void sendPasswordResetEmail(String toEmail, String userName, String resetLink) {
         if (toEmail == null || toEmail.isBlank()) return;
         sendEmail(
@@ -57,8 +61,32 @@ public class EmailService {
         );
     }
 
+    // ─── SOS ALERT EMAIL ──────────────────────────────────────────────────────
+    @Async("notificationExecutor")
+    public void sendSosAlertEmail(
+            String toEmail,
+            String contactName,
+            String userName,
+            String voiceMessage,
+            String mapsLink,
+            Integer batteryLevel,
+            String timestamp) {
+        if (toEmail == null || toEmail.isBlank()) return;
+        sendEmail(
+            toEmail,
+            "🚨 SHEcare Emergency Alert — " + userName + " needs help!",
+            buildSosAlertEmailHtml(contactName, userName, voiceMessage,
+                                   mapsLink, batteryLevel, timestamp)
+        );
+    }
+
     // ─── CORE SEND METHOD ─────────────────────────────────────────────────────
     private void sendEmail(String toEmail, String subject, String htmlBody) {
+        if (sendGrid == null) {
+            log.warn("Skipping email to {} — SendGrid not initialized", toEmail);
+            return;
+        }
+
         Email from      = new Email(FROM_EMAIL, FROM_NAME);
         Email to        = new Email(toEmail);
         Content content = new Content("text/html", htmlBody);
@@ -78,7 +106,7 @@ public class EmailService {
                 log.error("SendGrid error {} sending to {}: {}",
                     response.getStatusCode(), toEmail, response.getBody());
             } else {
-                log.info("Email sent successfully to {}", toEmail); // ✅ only logs on success
+                log.info("Email sent successfully to {}", toEmail);
             }
 
         } catch (IOException e) {
@@ -264,150 +292,124 @@ public class EmailService {
             """.formatted(displayName, resetLink, resetLink, resetLink);
     }
 
-    // Add to EmailService.java
+    private String buildSosAlertEmailHtml(
+            String contactName,
+            String userName,
+            String voiceMessage,
+            String mapsLink,
+            Integer batteryLevel,
+            String timestamp) {
 
-@Async
-public void sendSosAlertEmail(
-        String toEmail,
-        String contactName,
-        String userName,
-        String voiceMessage,
-        String mapsLink,
-        Integer batteryLevel,
-        String timestamp) {
+        String displayContact = (contactName != null) ? contactName : "there";
+        String displayMessage = (voiceMessage != null) ? voiceMessage : "I am in danger";
+        String displayBattery = (batteryLevel != null) ? batteryLevel + "%%" : "Unknown";
 
-    sendEmail(
-        toEmail,
-        "🚨 SHEcare Emergency Alert — " + userName + " needs help!",
-        buildSosAlertEmailHtml(contactName, userName, voiceMessage,
-                               mapsLink, batteryLevel, timestamp)
-    );
-}
+        return """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="UTF-8"/>
+              <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+              <title>SHEcare Emergency Alert</title>
+            </head>
+            <body style="margin:0;padding:0;background:#F9F0F5;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;">
+              <table width="100%%" cellpadding="0" cellspacing="0" style="background:#F9F0F5;padding:40px 0;">
+                <tr><td align="center">
+                  <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%%;">
 
-private String buildSosAlertEmailHtml(
-        String contactName,
-        String userName,
-        String voiceMessage,
-        String mapsLink,
-        Integer batteryLevel,
-        String timestamp) {
+                    <tr>
+                      <td style="background:linear-gradient(135deg,#D85E82 0%%,#80468E 100%%);border-radius:20px 20px 0 0;padding:40px;text-align:center;">
+                        <div style="font-size:48px;margin-bottom:12px;">🚨</div>
+                        <h1 style="margin:0;font-size:28px;font-weight:700;color:#ffffff;">Emergency Alert</h1>
+                        <p style="margin:8px 0 0;font-size:14px;color:rgba(255,255,255,0.80);">SHEcare Safety System</p>
+                      </td>
+                    </tr>
 
-    String displayContact = (contactName != null) ? contactName : "there";
-    String displayMessage = (voiceMessage != null) ? voiceMessage : "I am in danger";
-    String displayBattery = (batteryLevel != null) ? batteryLevel + "%%" : "Unknown";
+                    <tr>
+                      <td style="background:#ffffff;padding:40px 48px;">
 
-    return """
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-          <meta charset="UTF-8"/>
-          <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-          <title>SHEcare Emergency Alert</title>
-        </head>
-        <body style="margin:0;padding:0;background:#F9F0F5;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;">
-          <table width="100%%" cellpadding="0" cellspacing="0" style="background:#F9F0F5;padding:40px 0;">
-            <tr><td align="center">
-              <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%%;">
+                        <p style="margin:0 0 20px;font-size:16px;color:#2D1040;">
+                          Hi <strong>%s</strong>,
+                        </p>
 
-                <!-- Header -->
-                <tr>
-                  <td style="background:linear-gradient(135deg,#D85E82 0%%,#80468E 100%%);border-radius:20px 20px 0 0;padding:40px;text-align:center;">
-                    <div style="font-size:48px;margin-bottom:12px;">🚨</div>
-                    <h1 style="margin:0;font-size:28px;font-weight:700;color:#ffffff;">Emergency Alert</h1>
-                    <p style="margin:8px 0 0;font-size:14px;color:rgba(255,255,255,0.80);">SHEcare Safety System</p>
-                  </td>
-                </tr>
+                        <div style="background:#FFF0F3;border:2px solid #D85E82;border-radius:14px;padding:24px;margin-bottom:28px;text-align:center;">
+                          <p style="margin:0 0 6px;font-size:18px;font-weight:700;color:#D85E82;">
+                            %s needs your help right now!
+                          </p>
+                          <p style="margin:0;font-size:15px;color:#80468E;font-style:italic;">
+                            "%s"
+                          </p>
+                        </div>
 
-                <!-- Body -->
-                <tr>
-                  <td style="background:#ffffff;padding:40px 48px;">
+                        <table width="100%%" cellpadding="0" cellspacing="0" style="margin-bottom:28px;">
+                          <tr>
+                            <td style="padding:10px 0;border-bottom:1px solid #F0D8E8;">
+                              <span style="font-size:20px;">📍</span>
+                              <span style="font-size:14px;color:#603377;font-weight:600;margin-left:10px;">Location</span>
+                            </td>
+                            <td style="padding:10px 0;border-bottom:1px solid #F0D8E8;text-align:right;">
+                              <a href="%s" style="color:#D85E82;font-weight:700;font-size:14px;text-decoration:none;">
+                                Open in Google Maps →
+                              </a>
+                            </td>
+                          </tr>
+                          <tr>
+                            <td style="padding:10px 0;border-bottom:1px solid #F0D8E8;">
+                              <span style="font-size:20px;">🔋</span>
+                              <span style="font-size:14px;color:#603377;font-weight:600;margin-left:10px;">Battery Level</span>
+                            </td>
+                            <td style="padding:10px 0;border-bottom:1px solid #F0D8E8;text-align:right;">
+                              <span style="font-size:14px;color:#2D1040;font-weight:700;">%s</span>
+                            </td>
+                          </tr>
+                          <tr>
+                            <td style="padding:10px 0;">
+                              <span style="font-size:20px;">🕐</span>
+                              <span style="font-size:14px;color:#603377;font-weight:600;margin-left:10px;">Time</span>
+                            </td>
+                            <td style="padding:10px 0;text-align:right;">
+                              <span style="font-size:14px;color:#2D1040;font-weight:700;">%s</span>
+                            </td>
+                          </tr>
+                        </table>
 
-                    <p style="margin:0 0 20px;font-size:16px;color:#2D1040;">
-                      Hi <strong>%s</strong>,
-                    </p>
-
-                    <div style="background:#FFF0F3;border:2px solid #D85E82;border-radius:14px;padding:24px;margin-bottom:28px;text-align:center;">
-                      <p style="margin:0 0 6px;font-size:18px;font-weight:700;color:#D85E82;">
-                        %s needs your help right now!
-                      </p>
-                      <p style="margin:0;font-size:15px;color:#80468E;font-style:italic;">
-                        "%s"
-                      </p>
-                    </div>
-
-                    <!-- Alert Details -->
-                    <table width="100%%" cellpadding="0" cellspacing="0" style="margin-bottom:28px;">
-                      <tr>
-                        <td style="padding:10px 0;border-bottom:1px solid #F0D8E8;">
-                          <span style="font-size:20px;">📍</span>
-                          <span style="font-size:14px;color:#603377;font-weight:600;margin-left:10px;">Location</span>
-                        </td>
-                        <td style="padding:10px 0;border-bottom:1px solid #F0D8E8;text-align:right;">
-                          <a href="%s" style="color:#D85E82;font-weight:700;font-size:14px;text-decoration:none;">
-                            Open in Google Maps →
+                        <div style="text-align:center;margin-bottom:28px;">
+                          <a href="%s"
+                             style="display:inline-block;background:linear-gradient(135deg,#D85E82,#80468E);
+                                    color:#ffffff;text-decoration:none;font-size:16px;font-weight:700;
+                                    padding:16px 40px;border-radius:50px;
+                                    box-shadow:0 8px 24px rgba(216,94,130,0.40);">
+                            📍 View Her Location Now →
                           </a>
-                        </td>
-                      </tr>
-                      <tr>
-                        <td style="padding:10px 0;border-bottom:1px solid #F0D8E8;">
-                          <span style="font-size:20px;">🔋</span>
-                          <span style="font-size:14px;color:#603377;font-weight:600;margin-left:10px;">Battery Level</span>
-                        </td>
-                        <td style="padding:10px 0;border-bottom:1px solid #F0D8E8;text-align:right;">
-                          <span style="font-size:14px;color:#2D1040;font-weight:700;">%s</span>
-                        </td>
-                      </tr>
-                      <tr>
-                        <td style="padding:10px 0;">
-                          <span style="font-size:20px;">🕐</span>
-                          <span style="font-size:14px;color:#603377;font-weight:600;margin-left:10px;">Time</span>
-                        </td>
-                        <td style="padding:10px 0;text-align:right;">
-                          <span style="font-size:14px;color:#2D1040;font-weight:700;">%s</span>
-                        </td>
-                      </tr>
-                    </table>
+                        </div>
 
-                    <!-- CTA -->
-                    <div style="text-align:center;margin-bottom:28px;">
-                      <a href="%s"
-                         style="display:inline-block;background:linear-gradient(135deg,#D85E82,#80468E);
-                                color:#ffffff;text-decoration:none;font-size:16px;font-weight:700;
-                                padding:16px 40px;border-radius:50px;
-                                box-shadow:0 8px 24px rgba(216,94,130,0.40);">
-                        📍 View Her Location Now →
-                      </a>
-                    </div>
+                        <div style="background:#FFF5F8;border-left:4px solid #D85E82;border-radius:8px;padding:16px 20px;">
+                          <p style="margin:0;font-size:13px;color:#9A70A8;line-height:1.6;">
+                            ⚠️ If you cannot reach her, please call emergency services immediately at <strong>112</strong>.
+                          </p>
+                        </div>
 
-                    <div style="background:#FFF5F8;border-left:4px solid #D85E82;border-radius:8px;padding:16px 20px;">
-                      <p style="margin:0;font-size:13px;color:#9A70A8;line-height:1.6;">
-                        ⚠️ If you cannot reach her, please call emergency services immediately at <strong>112</strong>.
-                      </p>
-                    </div>
+                      </td>
+                    </tr>
 
-                  </td>
-                </tr>
+                    <tr>
+                      <td style="background:#2D1040;border-radius:0 0 20px 20px;padding:28px 40px;text-align:center;">
+                        <p style="margin:0 0 8px;font-size:13px;color:#9A70A8;">
+                          This alert was sent via <strong style="color:#D85E82;">SHEcare</strong> Safety System
+                        </p>
+                        <p style="margin:0;font-size:12px;color:#6B4080;">© 2026 SheCare · Built with 💗 for women everywhere</p>
+                      </td>
+                    </tr>
 
-                <!-- Footer -->
-                <tr>
-                  <td style="background:#2D1040;border-radius:0 0 20px 20px;padding:28px 40px;text-align:center;">
-                    <p style="margin:0 0 8px;font-size:13px;color:#9A70A8;">
-                      This alert was sent via <strong style="color:#D85E82;">SHEcare</strong> Safety System
-                    </p>
-                    <p style="margin:0;font-size:12px;color:#6B4080;">© 2026 SheCare · Built with 💗 for women everywhere</p>
-                  </td>
-                </tr>
-
+                  </table>
+                </td></tr>
               </table>
-            </td></tr>
-          </table>
-        </body>
-        </html>
-        """.formatted(
-            displayContact, userName, displayMessage,
-            mapsLink, displayBattery, timestamp,
-            mapsLink
-        );
-}
-
+            </body>
+            </html>
+            """.formatted(
+                displayContact, userName, displayMessage,
+                mapsLink, displayBattery, timestamp,
+                mapsLink
+            );
+    }
 }

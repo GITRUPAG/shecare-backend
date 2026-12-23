@@ -1,9 +1,7 @@
 package com.app.shecare.controller;
 
 import com.app.shecare.entity.NotificationEntity;
-import com.app.shecare.entity.User;
 import com.app.shecare.repository.NotificationRepository;
-import com.app.shecare.repository.UserRepository;
 import com.app.shecare.security.CustomUserDetails;
 import com.app.shecare.service.NotificationService;
 
@@ -11,7 +9,6 @@ import lombok.RequiredArgsConstructor;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -24,9 +21,8 @@ public class NotificationController {
 
     private final NotificationService notificationService;
     private final NotificationRepository notificationRepository;
-    private final UserRepository userRepository;
 
-    // ✅ 1. REGISTER FCM TOKEN
+    // 1. REGISTER FCM TOKEN
     @PostMapping("/register")
     public ResponseEntity<Void> registerToken(
             @AuthenticationPrincipal CustomUserDetails userDetails,
@@ -40,7 +36,7 @@ public class NotificationController {
         return ResponseEntity.ok().build();
     }
 
-    // ✅ 2. GET ALL NOTIFICATIONS
+    // 2. GET ALL NOTIFICATIONS
     @GetMapping
     public List<NotificationEntity> getNotifications(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
@@ -51,7 +47,7 @@ public class NotificationController {
                 .findByUserIdOrderByCreatedAtDesc(userId);
     }
 
-    // ✅ 3. UNREAD COUNT
+    // 3. UNREAD COUNT
     @GetMapping("/unread-count")
     public Map<String, Long> getUnreadCount(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
@@ -64,7 +60,7 @@ public class NotificationController {
         return Map.of("count", count);
     }
 
-    // ✅ 4. MARK SINGLE AS READ
+    // 4. MARK SINGLE AS READ
     @PutMapping("/{id}/read")
     public Map<String, String> markAsRead(
             @PathVariable Long id,
@@ -82,7 +78,7 @@ public class NotificationController {
         return Map.of("status", "ok");
     }
 
-    // ✅ 5. MARK ALL AS READ
+    // 5. MARK ALL AS READ
     @PutMapping("/read-all")
     public Map<String, String> markAllAsRead(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
@@ -102,19 +98,39 @@ public class NotificationController {
     }
 
     @GetMapping("/test")
-public ResponseEntity<String> testNotification(
-        @AuthenticationPrincipal CustomUserDetails userDetails) {
+    public ResponseEntity<String> testNotification(
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
 
-    Long userId = userDetails.getUser().getId();
+        Long userId = userDetails.getUser().getId();
 
-    notificationService.sendToUser(
-            userId,
-            "Test Notification 🚀",
-            "If you see this, your FCM is working perfectly!",
-            "TEST",
-            "Home"
-    );
+        notificationService.sendToUser(
+                userId,
+                "Test Notification 🚀",
+                "If you see this, your FCM is working perfectly!",
+                "TEST",
+                "Home"
+        );
 
-    return ResponseEntity.ok("Test notification sent!");
-}
+        return ResponseEntity.ok("Test notification sent!");
+    }
+
+   @PutMapping("/preferences")
+    public ResponseEntity<?> updatePreferences(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestBody Map<String, Object> body) {
+
+        Long userId = userDetails.getUser().getId();
+        Boolean enabled = body.get("enabled") instanceof Boolean
+                ? (Boolean) body.get("enabled")
+                : Boolean.TRUE;
+
+        // TODO: persist `enabled` for `userId` in your user/profile repository
+        // e.g. user.setNotificationsEnabled(enabled); userRepository.save(user);
+
+        return ResponseEntity.ok(Map.of(
+                "userId", userId,
+                "notificationsEnabled", enabled,
+                "message", "Preferences updated"
+        ));
+    }
 }

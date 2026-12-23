@@ -15,4 +15,7 @@ public interface CommunityBookmarkRepository
 
     void deleteByPostId(String postId);
 
+    // CommunityBookmarkRepository.java
+List<CommunityBookmark> findByUserIdAndPostIdIn(Long userId, List<String> postIds);
+
 }

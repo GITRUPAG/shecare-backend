@@ -22,6 +22,11 @@ public class PeriodPrediction {
 
     private LocalDate predictedEndDate;
 
+    // Estimated interval for the next period start; null on legacy rows.
+    private LocalDate predictedStartEarliest;
+
+    private LocalDate predictedStartLatest;
+
     private LocalDate ovulationDay;
 
     private LocalDate fertileStart;
@@ -29,6 +34,10 @@ public class PeriodPrediction {
     private LocalDate fertileEnd;
 
     private Double predictedCycleLength;
+
+    private Double cycleLengthCiLow;
+
+    private Double cycleLengthCiHigh;
 
     @ManyToOne
     @JoinColumn(name = "user_id")

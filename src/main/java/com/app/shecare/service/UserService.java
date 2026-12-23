@@ -25,6 +25,7 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
     private final JwtService jwtService;
+    private final AccountService accountService;
 
     // ─── REGISTER ────────────────────────────────────────────────────────────
     public String register(User request) {
@@ -82,6 +83,9 @@ public class UserService {
             throw new RuntimeException("Invalid credentials");
         }
 
+        // Restores account if pending deletion (within 7 days) or deactivated; throws if expired
+        accountService.handleLoginRecovery(user);
+
         String token = jwtService.generateToken(
                 user.getEmail(),
                 user.getRole().name()
@@ -98,6 +102,9 @@ public class UserService {
         User user = userRepository.findByEmail(email)
                 .orElseGet(() -> createGoogleUser(email, name, googleId, picture));
 
+        // Restores account if pending deletion (within 7 days) or deactivated; throws if expired
+        accountService.handleLoginRecovery(user);
+
         if (user.getGoogleId() == null) {
             user.setGoogleId(googleId);
             userRepository.save(user);
@@ -111,6 +118,27 @@ public class UserService {
         String fullName = user.getProfile() != null ? user.getProfile().getFullName() : name;
 
         return new AuthResponse(token, fullName, user.getRole().name(), user.getUsername(), user.getEmail());
+    }
+
+    // ─── OTP LOGIN ────────────────────────────────────────────────────────────
+    public AuthResponse otpLogin(String phone) {
+
+        User user = userRepository.findByPhoneNumber(phone)
+                .orElseGet(() -> createOtpUser(phone));
+
+        // Restores account if pending deletion (within 7 days) or deactivated; throws if expired
+        accountService.handleLoginRecovery(user);
+
+        String token = jwtService.generateToken(
+                user.getEmail() != null ? user.getEmail() : phone,
+                user.getRole().name()
+        );
+
+        String name = user.getProfile() != null
+                ? user.getProfile().getFullName()
+                : user.getUsername();
+
+        return new AuthResponse(token, name, user.getRole().name(), user.getUsername(), user.getEmail());
     }
 
     // ─── HELPERS ──────────────────────────────────────────────────────────────
@@ -153,6 +181,34 @@ public class UserService {
         return savedUser;
     }
 
+    private User createOtpUser(String phone) {
+
+        User user = new User();
+
+        user.setPhoneNumber(phone);
+        user.setRole(Role.ROLE_USER);
+        user.setEnabled(true);
+        user.setPhoneVerified(true);
+        user.setEmailVerified(false);
+
+        // Generate username
+        String baseUsername = "user" + phone.substring(phone.length() - 4);
+        user.setUsername(generateUniqueUsername(baseUsername));
+
+        user.setPassword(null); // no password initially
+
+        User savedUser = userRepository.save(user);
+
+        Profile profile = Profile.builder()
+                .fullName(savedUser.getUsername())
+                .user(savedUser)
+                .build();
+
+        profileRepository.save(profile);
+
+        return savedUser;
+    }
+
     // Ensures username is unique — e.g. "sarah" → "sarah2" → "sarah3"
     private String generateUniqueUsername(String base) {
         String username = base;
@@ -163,50 +219,4 @@ public class UserService {
         }
         return username;
     }
-
-
-    public AuthResponse otpLogin(String phone) {
-
-    User user = userRepository.findByPhoneNumber(phone)
-            .orElseGet(() -> createOtpUser(phone));
-
-    String token = jwtService.generateToken(
-            user.getEmail() != null ? user.getEmail() : phone,
-            user.getRole().name()
-    );
-
-    String name = user.getProfile() != null
-            ? user.getProfile().getFullName()
-            : user.getUsername();
-
-    return new AuthResponse(token, name, user.getRole().name(), user.getUsername(), user.getEmail());
-}
-
-private User createOtpUser(String phone) {
-
-    User user = new User();
-
-    user.setPhoneNumber(phone);
-    user.setRole(Role.ROLE_USER);
-    user.setEnabled(true);
-    user.setPhoneVerified(true);
-    user.setEmailVerified(false);
-
-    // Generate username
-    String baseUsername = "user" + phone.substring(phone.length() - 4);
-    user.setUsername(generateUniqueUsername(baseUsername));
-
-    user.setPassword(null); // 🔥 no password initially
-
-    User savedUser = userRepository.save(user);
-
-    Profile profile = Profile.builder()
-            .fullName(savedUser.getUsername())
-            .user(savedUser)
-            .build();
-
-    profileRepository.save(profile);
-
-    return savedUser;
-}
 }

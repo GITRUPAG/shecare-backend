@@ -71,6 +71,12 @@ public class SymptomController {
         return ResponseEntity.ok(symptomService.getLogsByPhase(userDetails.getUser(), phase));
     }
 
+    @GetMapping("/insights/phase")
+    public ResponseEntity<Map<String, Object>> getPhaseInsights(
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        return ResponseEntity.ok(symptomService.getPhaseSymptomInsights(userDetails.getUser()));
+    }
+
     @GetMapping("/current-phase")
     public ResponseEntity<Map<String, String>> getCurrentPhase(
             @AuthenticationPrincipal CustomUserDetails userDetails) {

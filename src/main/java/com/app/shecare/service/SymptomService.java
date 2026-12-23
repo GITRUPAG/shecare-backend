@@ -4,9 +4,11 @@ import com.app.shecare.dto.DailySymptomLogRequest;
 import com.app.shecare.dto.DailySymptomLogResponse;
 import com.app.shecare.dto.SymptomHistoryResponse;
 import com.app.shecare.entity.DailySymptomLog;
+import com.app.shecare.entity.PeriodLog;
 import com.app.shecare.entity.PeriodPrediction;
 import com.app.shecare.entity.User;
 import com.app.shecare.repository.DailySymptomLogRepository;
+import com.app.shecare.repository.PeriodLogRepository;
 import com.app.shecare.repository.PeriodPredictionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -23,6 +25,7 @@ public class SymptomService {
 
     private final DailySymptomLogRepository symptomLogRepository;
     private final PeriodPredictionRepository predictionRepository;
+    private final PeriodLogRepository periodLogRepository;
 
     // ─── Enum-like constants for phase emojis ─────────────────────────────────
     private static final Map<String, String> PHASE_EMOJI = Map.of(
@@ -155,6 +158,151 @@ public class SymptomService {
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Summarize this user's dated symptom logs by estimated cycle phase.
+     * Menstrual dates use logged bleeding dates; other phases use observed
+     * cycle lengths or the user's median observed interval for the current cycle.
+     */
+    public Map<String, Object> getPhaseSymptomInsights(User user) {
+        List<PeriodLog> periods = new ArrayList<>(periodLogRepository.findByUserOrderByStartDateDesc(user));
+        periods.removeIf(p -> p.getStartDate() == null || p.getEndDate() == null);
+        periods.sort(Comparator.comparing(PeriodLog::getStartDate));
+
+        List<Integer> observedLengths = new ArrayList<>();
+        for (int i = 1; i < periods.size(); i++) {
+            long days = java.time.temporal.ChronoUnit.DAYS.between(
+                    periods.get(i - 1).getStartDate(), periods.get(i).getStartDate());
+            if (days >= 15 && days <= 90) observedLengths.add((int) days);
+        }
+        observedLengths.sort(Integer::compareTo);
+        Integer typicalCycleLength = observedLengths.isEmpty() ? null
+                : observedLengths.get(observedLengths.size() / 2);
+
+        Map<String, PhaseAggregate> aggregates = new LinkedHashMap<>();
+        for (String phase : List.of("Menstrual", "Follicular", "Fertile", "Ovulation", "Luteal", "PMS")) {
+            aggregates.put(phase, new PhaseAggregate());
+        }
+
+        int unclassifiedDays = 0;
+        for (DailySymptomLog log : symptomLogRepository.findByUserOrderByLogDateDesc(user)) {
+            PhaseAssignment assignment = estimatePhase(log.getLogDate(), periods, typicalCycleLength);
+            if (assignment == null || !aggregates.containsKey(assignment.phase())) {
+                unclassifiedDays++;
+                continue;
+            }
+            aggregates.get(assignment.phase()).add(log, assignment.cycleStart());
+        }
+
+        List<Map<String, Object>> phaseResults = new ArrayList<>();
+        aggregates.forEach((phase, aggregate) -> phaseResults.add(aggregate.toMap(phase)));
+
+        return Map.of(
+                "method", "dated_logs_grouped_by_observed_or_estimated_cycle_phase",
+                "phase_estimates", true,
+                "unclassified_log_days", unclassifiedDays,
+                "phases", phaseResults,
+                "note", "Menstruation uses logged bleeding dates. Other phase labels are calendar estimates, not confirmation of ovulation. Symptom frequency is descriptive and does not show cause or diagnosis. Patterns require logs across at least 2 cycles."
+        );
+    }
+
+    private PhaseAssignment estimatePhase(LocalDate day, List<PeriodLog> periods, Integer typicalCycleLength) {
+        if (day == null || periods.isEmpty()) return null;
+
+        int index = -1;
+        for (int i = 0; i < periods.size(); i++) {
+            if (periods.get(i).getStartDate().isAfter(day)) break;
+            index = i;
+        }
+        if (index < 0) return null;
+
+        PeriodLog current = periods.get(index);
+        String cycleId = current.getStartDate().toString();
+        if (!day.isBefore(current.getStartDate()) && !day.isAfter(current.getEndDate())) {
+            return new PhaseAssignment("Menstrual", cycleId);
+        }
+
+        boolean hasNextLoggedStart = index + 1 < periods.size();
+        int cycleLength;
+        LocalDate nextStart;
+        if (hasNextLoggedStart) {
+            cycleLength = (int) java.time.temporal.ChronoUnit.DAYS.between(
+                    current.getStartDate(), periods.get(index + 1).getStartDate());
+            nextStart = periods.get(index + 1).getStartDate();
+        } else {
+            if (typicalCycleLength == null) return null;
+            cycleLength = typicalCycleLength;
+            nextStart = current.getStartDate().plusDays(cycleLength);
+        }
+        if (cycleLength < 15 || cycleLength > 90 || !day.isBefore(nextStart)) return null;
+
+        LocalDate ovulation = current.getStartDate().plusDays(cycleLength - 14L);
+        LocalDate fertileStart = ovulation.minusDays(5);
+        LocalDate fertileEnd = ovulation.plusDays(1);
+        if (!day.isBefore(nextStart.minusDays(5))) return new PhaseAssignment("PMS", cycleId);
+        if (day.equals(ovulation)) return new PhaseAssignment("Ovulation", cycleId);
+        if (!day.isBefore(fertileStart) && !day.isAfter(fertileEnd)) {
+            return new PhaseAssignment("Fertile", cycleId);
+        }
+        if (day.isBefore(fertileStart)) return new PhaseAssignment("Follicular", cycleId);
+        if (day.isAfter(fertileEnd)) return new PhaseAssignment("Luteal", cycleId);
+        return null;
+    }
+
+    private record PhaseAssignment(String phase, String cycleStart) {}
+
+    private static final class PhaseAggregate {
+        private final Set<String> cycles = new HashSet<>();
+        private final Map<String, Integer> symptomDays = new TreeMap<>();
+        private int loggedDays;
+        private double painTotal;
+        private int painCount;
+        private double stressTotal;
+        private int stressCount;
+        private double energyTotal;
+        private int energyCount;
+        private double sleepTotal;
+        private int sleepCount;
+
+        void add(DailySymptomLog log, String cycleStart) {
+            loggedDays++;
+            cycles.add(cycleStart);
+            if (log.getSymptoms() != null && !log.getSymptoms().isBlank()) {
+                Arrays.stream(log.getSymptoms().split(","))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .map(String::toUpperCase)
+                        .distinct()
+                        .forEach(s -> symptomDays.merge(s, 1, Integer::sum));
+            }
+            if (log.getPainLevel() != null) { painTotal += log.getPainLevel(); painCount++; }
+            if (log.getStressLevel() != null) { stressTotal += log.getStressLevel(); stressCount++; }
+            if (log.getEnergyLevel() != null) { energyTotal += log.getEnergyLevel(); energyCount++; }
+            if (log.getSleepHours() != null) { sleepTotal += log.getSleepHours(); sleepCount++; }
+        }
+
+        Map<String, Object> toMap(String phase) {
+            Map<String, Double> frequency = new TreeMap<>();
+            symptomDays.forEach((symptom, count) -> frequency.put(symptom,
+                    loggedDays == 0 ? 0.0 : Math.round(count * 1000.0 / loggedDays) / 10.0));
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("phase", phase);
+            result.put("logged_days", loggedDays);
+            result.put("cycles_observed", cycles.size());
+            result.put("status", cycles.size() >= 2 && loggedDays >= 3
+                    ? "descriptive_pattern_available" : "insufficient_history");
+            result.put("symptom_on_percent_of_logged_days", frequency);
+            result.put("average_pain_level", average(painTotal, painCount));
+            result.put("average_stress_level", average(stressTotal, stressCount));
+            result.put("average_energy_level", average(energyTotal, energyCount));
+            result.put("average_sleep_hours", average(sleepTotal, sleepCount));
+            return result;
+        }
+
+        private Double average(double total, int count) {
+            return count == 0 ? null : Math.round(total * 10.0 / count) / 10.0;
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────

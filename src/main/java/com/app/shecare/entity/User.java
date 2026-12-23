@@ -108,4 +108,14 @@ private LocalDate lastChatDate;
 @JsonIgnore
 private List<Conversation> conversations = new ArrayList<>();
 
+@Column(name = "deactivated", nullable = false)
+private boolean deactivated = false;
+
+@Column(name = "deleted_at")
+private LocalDateTime deletedAt;
+
+public boolean isPendingDeletion() {
+    return deletedAt != null;
+}
+
 }

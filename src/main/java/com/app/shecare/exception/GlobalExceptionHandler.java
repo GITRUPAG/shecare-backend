@@ -1,5 +1,6 @@
 package com.app.shecare.exception;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -9,35 +10,46 @@ import java.time.LocalDateTime;
 import java.util.Map;
 
 @RestControllerAdvice
+@Slf4j
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(ValidationException.class)
     public ResponseEntity<Map<String, Object>> handleValidation(ValidationException ex) {
+        String message = (ex.getMessage() != null && !ex.getMessage().isBlank())
+                ? ex.getMessage()
+                : "Validation failed.";
+
         return ResponseEntity.badRequest().body(Map.of(
-            "status",    400,
-            "error",     "Validation Failed",
-            "message",   ex.getMessage(),
-            "timestamp", LocalDateTime.now().toString()
+                "status",    400,
+                "error",     "Validation Failed",
+                "message",   message,
+                "timestamp", LocalDateTime.now().toString()
         ));
     }
 
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<Map<String, Object>> handleNotFound(ResourceNotFoundException ex) {
+        String message = (ex.getMessage() != null && !ex.getMessage().isBlank())
+                ? ex.getMessage()
+                : "Requested resource was not found.";
+
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
-            "status",    404,
-            "error",     "Not Found",
-            "message",   ex.getMessage(),
-            "timestamp", LocalDateTime.now().toString()
+                "status",    404,
+                "error",     "Not Found",
+                "message",   message,
+                "timestamp", LocalDateTime.now().toString()
         ));
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleGeneral(Exception ex) {
+        log.error("Unhandled server exception", ex);
+
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
-            "status",    500,
-            "error",     "Internal Server Error",
-            "message",   ex.getMessage(),
-            "timestamp", LocalDateTime.now().toString()
+                "status",    500,
+                "error",     "Internal Server Error",
+                "message",   "Something went wrong. Please try again.",
+                "timestamp", LocalDateTime.now().toString()
         ));
     }
 }

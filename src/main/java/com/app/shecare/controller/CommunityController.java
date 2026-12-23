@@ -1,7 +1,9 @@
 package com.app.shecare.controller;
 
 import com.app.shecare.dto.CommentRequest;
+import com.app.shecare.dto.CreatePollRequest;
 import com.app.shecare.dto.CreatePostRequest;
+import com.app.shecare.entity.User;
 import com.app.shecare.mongo.document.CommunityComment;
 import com.app.shecare.mongo.document.CommunityPost;
 import com.app.shecare.security.CustomUserDetails;
@@ -12,10 +14,10 @@ import lombok.RequiredArgsConstructor;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.http.MediaType;
 
 @RestController
 @RequestMapping("/api/community")
@@ -46,16 +48,22 @@ public class CommunityController {
 
     @GetMapping("/feed")
     public List<CommunityPost> getFeed(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(required = false) String category,
             @RequestParam(required = false) String hashtag
     ) {
-        return communityService.getFeed(category, hashtag, page);
+        User currentUser = userDetails != null ? userDetails.getUser() : null;
+        return communityService.getFeed(currentUser, category, hashtag, Math.max(page, 0));
     }
 
     @GetMapping("/posts/{postId}")
-    public CommunityPost getPostById(@PathVariable String postId) {
-        return communityService.getPostById(postId);
+    public CommunityPost getPostById(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable String postId
+    ) {
+        User currentUser = userDetails != null ? userDetails.getUser() : null;
+        return communityService.getPostById(currentUser, postId);
     }
 
     @PostMapping("/posts/{postId}/like")
@@ -105,8 +113,12 @@ public class CommunityController {
     }
 
     @GetMapping("/search")
-    public List<CommunityPost> searchByHashtag(@RequestParam String hashtag) {
-        return communityService.searchByHashtag(hashtag);
+    public List<CommunityPost> searchByHashtag(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestParam String hashtag
+    ) {
+        User currentUser = userDetails != null ? userDetails.getUser() : null;
+        return communityService.searchByHashtag(currentUser, hashtag);
     }
 
     @PostMapping("/posts/{postId}/report")
@@ -135,9 +147,11 @@ public class CommunityController {
 
     @GetMapping("/trending")
     public List<CommunityPost> trendingPosts(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @RequestParam(defaultValue = "0") int page
     ) {
-        return communityService.getTrendingPosts(page);
+        User currentUser = userDetails != null ? userDetails.getUser() : null;
+        return communityService.getTrendingPosts(currentUser, Math.max(page, 0));
     }
 
     @DeleteMapping("/posts/{postId}")
@@ -167,5 +181,40 @@ public class CommunityController {
         request.setHashtags(hashtags);
 
         return communityService.editPost(userDetails.getUser(), postId, request, file);
+    }
+
+    @PostMapping("/polls")
+    public CommunityPost createPoll(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestBody CreatePollRequest request
+    ) {
+        return communityService.createPoll(userDetails.getUser(), request);
+    }
+
+    @PostMapping("/polls/{postId}/vote")
+    public CommunityPost votePoll(
+            @PathVariable String postId,
+            @RequestParam String optionId,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        return communityService.votePoll(userDetails.getUser(), postId, optionId);
+    }
+
+    @PutMapping("/posts/{postId}/comments/{commentId}/pin")
+    public CommunityComment pinComment(
+            @PathVariable String postId,
+            @PathVariable String commentId,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        return communityService.pinComment(userDetails.getUser(), postId, commentId);
+    }
+
+    @DeleteMapping("/posts/{postId}/comments/{commentId}/pin")
+    public String unpinComment(
+            @PathVariable String postId,
+            @PathVariable String commentId,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        return communityService.unpinComment(userDetails.getUser(), postId, commentId);
     }
 }

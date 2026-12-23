@@ -2,9 +2,12 @@ package com.app.shecare.service;
 
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,254 +37,137 @@ public class NotificationService {
     private final DeviceFcmTokenRepository tokenRepository;
     private final NotificationRepository notificationRepository;
 
-    // ─────────────────────────────────────────────────────────────
-    // CHANNEL IDS
-    // ─────────────────────────────────────────────────────────────
     private static final String CHANNEL_DEFAULT = "shecare_default";
     private static final String CHANNEL_HEALTH = "shecare_health_alerts";
     private static final String CHANNEL_SOS = "shecare_sos";
 
-    // ─────────────────────────────────────────────────────────────
-    // QUIET HOURS
-    // ─────────────────────────────────────────────────────────────
+    private static final ZoneId APP_ZONE = ZoneId.of("Asia/Kolkata");
+
     private boolean isQuietHours() {
-        LocalTime now = LocalTime.now();
+        LocalTime now = LocalTime.now(APP_ZONE);
         return now.isAfter(LocalTime.of(22, 0))
                 || now.isBefore(LocalTime.of(8, 0));
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // ANDROID CONFIG
-    // ─────────────────────────────────────────────────────────────
     private AndroidConfig buildAndroidConfig(String channelId) {
-
         return AndroidConfig.builder()
                 .setPriority(AndroidConfig.Priority.HIGH)
-
                 .setNotification(
                         AndroidNotification.builder()
                                 .setChannelId(channelId)
                                 .setSound("default")
                                 .setPriority(AndroidNotification.Priority.HIGH)
-                                .setVibrateTimingsInMillis(
-                                        new long[]{0, 250, 250, 250}
-                                )
+                                .setVibrateTimingsInMillis(new long[]{0, 250, 250, 250})
                                 .setDefaultVibrateTimings(false)
                                 .build()
                 )
                 .build();
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // REGISTER FCM TOKEN (FIXED)
-    // ─────────────────────────────────────────────────────────────
     @Transactional
     public void registerToken(Long userId, String fcmToken) {
-
         if (fcmToken == null || fcmToken.isBlank()) {
             log.warn("Attempted to register empty FCM token");
             return;
         }
 
-        // Check if token already exists globally
-        Optional<DeviceFcmToken> existingToken =
-                tokenRepository.findByFcmToken(fcmToken);
+        String trimmedToken = fcmToken.trim();
+        Optional<DeviceFcmToken> existingToken = tokenRepository.findByFcmToken(trimmedToken);
 
         if (existingToken.isPresent()) {
-
             DeviceFcmToken tokenEntity = existingToken.get();
 
-            // Same user already has this token
             if (tokenEntity.getUserId().equals(userId)) {
-
-                log.info(
-                        "FCM token already registered for user {}",
-                        userId
-                );
-
+                log.info("FCM token already registered for user {}", userId);
                 return;
             }
 
-            // Token belongs to another user -> reassign
             tokenEntity.setUserId(userId);
-
             tokenRepository.save(tokenEntity);
-
-            log.info(
-                    "Reassigned FCM token to user {}",
-                    userId
-            );
-
+            log.info("Reassigned FCM token to user {}", userId);
             return;
         }
 
-        // Save brand-new token
-        tokenRepository.save(
-                DeviceFcmToken.builder()
-                        .userId(userId)
-                        .fcmToken(fcmToken)
-                        .build()
-        );
-
-        log.info("Registered NEW FCM token for user {}", userId);
-    }
-
-    // ─────────────────────────────────────────────────────────────
-    // HEALTH METRIC ALERTS
-    // ─────────────────────────────────────────────────────────────
-    public void checkAndNotify(Long userId, HealthMetric metric) {
-
-        String alertMessage = buildAlertMessage(metric);
-
-        if (alertMessage == null) return;
-
-        List<DeviceFcmToken> tokens =
-                tokenRepository.findByUserId(userId);
-
-        if (tokens.isEmpty()) return;
-
-        List<String> fcmTokens = tokens.stream()
-                .map(DeviceFcmToken::getFcmToken)
-                .toList();
-
-        sendMulticast(
-                "Health alert",
-                alertMessage,
-                fcmTokens,
-                CHANNEL_HEALTH
-        );
-    }
-
-    private String buildAlertMessage(HealthMetric m) {
-
-        return switch (m.getType()) {
-
-            case HEART_RATE -> {
-
-                int bpm = m.getValue().intValue();
-
-                if (bpm < 50)
-                    yield "Low heart rate detected: " + bpm + " bpm";
-
-                if (bpm > 120)
-                    yield "High heart rate detected: " + bpm + " bpm";
-
-                yield null;
-            }
-
-            case SPO2 -> {
-
-                int pct = m.getValue().intValue();
-
-                if (pct < 94)
-                    yield "Low blood oxygen: " + pct + "%";
-
-                yield null;
-            }
-
-            case BLOOD_PRESSURE -> {
-
-                if (m.getValue() == null
-                        || m.getValueSecondary() == null) {
-
-                    yield null;
-                }
-
-                int sys = m.getValue().intValue();
-                int dia = m.getValueSecondary().intValue();
-
-                if (sys > 140 || dia > 90
-                        || sys < 90 || dia < 60) {
-
-                    yield "Unusual blood pressure: "
-                            + sys + "/" + dia + " mmHg";
-                }
-
-                yield null;
-            }
-
-            default -> null;
-        };
-    }
-
-    // ─────────────────────────────────────────────────────────────
-    // SOS NOTIFICATION
-    // ─────────────────────────────────────────────────────────────
-    public void sendSosNotification(
-            String fcmToken,
-            String userName,
-            String mapsLink
-    ) {
-
-        MulticastMessage message = MulticastMessage.builder()
-
-                .setAndroidConfig(
-                        buildAndroidConfig(CHANNEL_SOS)
-                )
-
-                .setNotification(
-                        Notification.builder()
-                                .setTitle(
-                                        "🚨 SOS Alert — "
-                                                + userName
-                                                + " needs help!"
-                                )
-                                .setBody(
-                                        "Tap to see her location immediately"
-                                )
-                                .build()
-                )
-
-                .putData("type", "SOS_ALERT")
-                .putData("location", mapsLink)
-                .putData("userName", userName)
-
-                .addToken(fcmToken)
-
-                .build();
-
         try {
-
-            BatchResponse response =
-                    FirebaseMessaging.getInstance()
-                            .sendEachForMulticast(message);
-
-            log.warn(
-                    "🚨 SOS FCM sent — success: {}, failed: {}",
-                    response.getSuccessCount(),
-                    response.getFailureCount()
+            tokenRepository.saveAndFlush(
+                    DeviceFcmToken.builder()
+                            .userId(userId)
+                            .fcmToken(trimmedToken)
+                            .build()
             );
-
-        } catch (FirebaseMessagingException e) {
-
-            log.error(
-                    "SOS FCM failed: {}",
-                    e.getMessage()
-            );
+            log.info("Registered NEW FCM token for user {}", userId);
+        } catch (DataIntegrityViolationException e) {
+            log.info("FCM token already registered concurrently for user {}", userId);
         }
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // CARA AI INSIGHT
-    // ─────────────────────────────────────────────────────────────
-    public void sendCaraInsight(
-            Long userId,
-            String insightBody
-    ) {
+    public void checkAndNotify(Long userId, HealthMetric metric) {
+        String alertMessage = buildAlertMessage(metric);
+        if (alertMessage == null) return;
 
         sendToUser(
                 userId,
-                "Cara noticed something for you 💜",
-                insightBody,
-                "CARA_INSIGHT",
-                "CaraChat",
+                "Health alert",
+                alertMessage,
+                "HEALTH_ALERT",
+                "Tracker",
                 null
         );
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // SEND TO USER
-    // ─────────────────────────────────────────────────────────────
+    private String buildAlertMessage(HealthMetric m) {
+        return switch (m.getType()) {
+            case HEART_RATE -> {
+                int bpm = m.getValue().intValue();
+                if (bpm < 50) yield "Low heart rate detected: " + bpm + " bpm";
+                if (bpm > 120) yield "High heart rate detected: " + bpm + " bpm";
+                yield null;
+            }
+            case SPO2 -> {
+                int pct = m.getValue().intValue();
+                if (pct < 94) yield "Low blood oxygen: " + pct + "%";
+                yield null;
+            }
+            case BLOOD_PRESSURE -> {
+                if (m.getValue() == null || m.getValueSecondary() == null) yield null;
+                int sys = m.getValue().intValue();
+                int dia = m.getValueSecondary().intValue();
+                if (sys > 140 || dia > 90 || sys < 90 || dia < 60) {
+                    yield "Unusual blood pressure: " + sys + "/" + dia + " mmHg";
+                }
+                yield null;
+            }
+            default -> null;
+        };
+    }
+
+    @Async("notificationExecutor")
+    public void sendSosNotification(String fcmToken, String userName, String mapsLink) {
+        MulticastMessage message = MulticastMessage.builder()
+                .setAndroidConfig(buildAndroidConfig(CHANNEL_SOS))
+                .setNotification(
+                        Notification.builder()
+                                .setTitle("🚨 SOS Alert — " + userName + " needs help!")
+                                .setBody("Tap to see her location immediately")
+                                .build()
+                )
+                .putData("type", "SOS_ALERT")
+                .putData("location", mapsLink)
+                .putData("userName", userName)
+                .addToken(fcmToken)
+                .build();
+
+        try {
+            BatchResponse response = FirebaseMessaging.getInstance()
+                    .sendEachForMulticast(message);
+            log.warn("🚨 SOS FCM sent — success: {}, failed: {}",
+                    response.getSuccessCount(), response.getFailureCount());
+        } catch (FirebaseMessagingException e) {
+            log.error("SOS FCM failed: {}", e.getMessage());
+        }
+    }
+
+    @Async("notificationExecutor")
     public void sendToUser(
             Long userId,
             String title,
@@ -290,10 +176,7 @@ public class NotificationService {
             String screen,
             String postId
     ) {
-
-        // Save notification in DB
         notificationRepository.save(
-
                 NotificationEntity.builder()
                         .userId(userId)
                         .title(title)
@@ -302,48 +185,44 @@ public class NotificationService {
                         .screen(screen)
                         .postId(postId)
                         .isRead(false)
-                        .createdAt(LocalDateTime.now())
+                        .createdAt(LocalDateTime.now(APP_ZONE))
                         .build()
         );
 
         boolean isSos = "SOS_ALERT".equals(type);
+        boolean isHealth = "HEALTH_ALERT".equals(type);
 
-        // Quiet hours
-        if (!isSos && isQuietHours()) {
+        if (!isSos && !isHealth && isQuietHours()) {
             return;
         }
 
-        List<String> tokens =
-                tokenRepository.findByUserId(userId)
-                        .stream()
-                        .map(DeviceFcmToken::getFcmToken)
-                        .toList();
+        List<String> tokens = tokenRepository.findByUserId(userId)
+                .stream()
+                .map(DeviceFcmToken::getFcmToken)
+                .toList();
 
         if (tokens.isEmpty()) {
             return;
         }
 
-        String channelId =
-                isSos ? CHANNEL_SOS : CHANNEL_DEFAULT;
+        String channelId = isSos
+                ? CHANNEL_SOS
+                : isHealth
+                    ? CHANNEL_HEALTH
+                    : CHANNEL_DEFAULT;
 
-        MulticastMessage.Builder builder =
-                MulticastMessage.builder()
-
-                        .setAndroidConfig(
-                                buildAndroidConfig(channelId)
-                        )
-
-                        .setNotification(
-                                Notification.builder()
-                                        .setTitle(title)
-                                        .setBody(body)
-                                        .build()
-                        )
-
-                        .putData("title", title)
-                        .putData("body", body)
-                        .putData("type", type)
-                        .putData("screen", screen);
+        MulticastMessage.Builder builder = MulticastMessage.builder()
+                .setAndroidConfig(buildAndroidConfig(channelId))
+                .setNotification(
+                        Notification.builder()
+                                .setTitle(title)
+                                .setBody(body)
+                                .build()
+                )
+                .putData("title", title)
+                .putData("body", body)
+                .putData("type", type)
+                .putData("screen", screen);
 
         if (postId != null) {
             builder.putData("postId", postId);
@@ -352,143 +231,35 @@ public class NotificationService {
         builder.addAllTokens(tokens);
 
         try {
+            BatchResponse response = FirebaseMessaging.getInstance()
+                    .sendEachForMulticast(builder.build());
 
-            BatchResponse response =
-                    FirebaseMessaging.getInstance()
-                            .sendEachForMulticast(builder.build());
+            log.info("FCM sent — success: {}, failed: {}",
+                    response.getSuccessCount(), response.getFailureCount());
 
-            log.info(
-                    "FCM sent — success: {}, failed: {}",
-                    response.getSuccessCount(),
-                    response.getFailureCount()
-            );
-
-            // Cleanup invalid tokens
-            List<SendResponse> responses =
-                    response.getResponses();
-
-            for (int i = 0; i < responses.size(); i++) {
-
-                if (!responses.get(i).isSuccessful()) {
-
-                    MessagingErrorCode code =
-                            responses.get(i)
-                                    .getException()
-                                    .getMessagingErrorCode();
-
-                    if (code == MessagingErrorCode.UNREGISTERED
-                            || code == MessagingErrorCode.INVALID_ARGUMENT) {
-
-                        tokenRepository.deleteByFcmToken(
-                                tokens.get(i)
-                        );
-
-                        log.info(
-                                "Removed stale FCM token"
-                        );
-                    }
-                }
-            }
-
+            cleanupInvalidTokens(response.getResponses(), tokens);
         } catch (FirebaseMessagingException e) {
-
-            log.error(
-                    "FCM failed for user {}: {}",
-                    userId,
-                    e.getMessage()
-            );
+            log.error("FCM failed for user {}: {}", userId, e.getMessage());
         }
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // OVERLOAD
-    // ─────────────────────────────────────────────────────────────
-    public void sendToUser(
-            Long userId,
-            String title,
-            String body,
-            String type,
-            String screen
-    ) {
-
-        sendToUser(
-                userId,
-                title,
-                body,
-                type,
-                screen,
-                null
-        );
+    @Async("notificationExecutor")
+    public void sendToUser(Long userId, String title, String body, String type, String screen) {
+        sendToUser(userId, title, body, type, screen, null);
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // INTERNAL MULTICAST
-    // ─────────────────────────────────────────────────────────────
-    private void sendMulticast(
-            String title,
-            String body,
-            List<String> tokens,
-            String channelId
-    ) {
-
-        MulticastMessage message =
-                MulticastMessage.builder()
-
-                        .setAndroidConfig(
-                                buildAndroidConfig(channelId)
-                        )
-
-                        .setNotification(
-                                Notification.builder()
-                                        .setTitle(title)
-                                        .setBody(body)
-                                        .build()
-                        )
-
-                        .addAllTokens(tokens)
-
-                        .build();
-
-        try {
-
-            BatchResponse response =
-                    FirebaseMessaging.getInstance()
-                            .sendEachForMulticast(message);
-
-            log.info(
-                    "FCM health alert: {} success, {} failure",
-                    response.getSuccessCount(),
-                    response.getFailureCount()
-            );
-
-            List<SendResponse> responses =
-                    response.getResponses();
-
-            for (int i = 0; i < responses.size(); i++) {
-
-                if (!responses.get(i).isSuccessful()) {
-
-                    MessagingErrorCode code =
-                            responses.get(i)
-                                    .getException()
-                                    .getMessagingErrorCode();
-
-                    if (code == MessagingErrorCode.UNREGISTERED
-                            || code == MessagingErrorCode.INVALID_ARGUMENT) {
-
-                        tokenRepository.deleteByFcmToken(
-                                tokens.get(i)
-                        );
-                    }
+    @Transactional
+    protected void cleanupInvalidTokens(List<SendResponse> responses, List<String> tokens) {
+        for (int i = 0; i < responses.size(); i++) {
+            SendResponse res = responses.get(i);
+            if (!res.isSuccessful() && res.getException() != null) {
+                MessagingErrorCode code = res.getException().getMessagingErrorCode();
+                if (code == MessagingErrorCode.UNREGISTERED
+                        || code == MessagingErrorCode.INVALID_ARGUMENT) {
+                    tokenRepository.deleteByFcmToken(tokens.get(i));
+                    log.info("Removed stale FCM token");
                 }
             }
-
-        } catch (FirebaseMessagingException e) {
-
-            log.error(
-                    "FCM multicast failed: {}",
-                    e.getMessage()
-            );
         }
     }
 }

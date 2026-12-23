@@ -4,6 +4,9 @@ import com.app.shecare.entity.User;
 import org.springframework.data.jpa.repository.JpaRepository;
 import java.util.Optional;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 public interface UserRepository extends JpaRepository<User, Long> {
 
     // Login using email OR phone
@@ -20,4 +23,6 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean existsByUsername(String username);
 
     Optional<User> findByEmailOrPhoneNumberOrUsername(String email, String phoneNumber, String username);
+
+    List<User> findAllByDeletedAtIsNotNullAndDeletedAtBefore(LocalDateTime cutoff);
 }

@@ -1,15 +1,23 @@
 package com.app.shecare.controller;
 
+import java.security.Principal;
+import java.util.Map;
+
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.beans.factory.annotation.Autowired;
 
 import com.app.shecare.dto.AuthResponse;
+import com.app.shecare.dto.ChangePasswordRequest;
 import com.app.shecare.dto.LoginRequest;
 import com.app.shecare.entity.User;
+import com.app.shecare.exception.ResourceNotFoundException;
+import com.app.shecare.repository.UserRepository;
 import com.app.shecare.service.OtpService;
 import com.app.shecare.service.SmsService;
 import com.app.shecare.service.UserService;
@@ -19,21 +27,16 @@ import com.google.firebase.auth.FirebaseToken;
 
 import lombok.RequiredArgsConstructor;
 
-import java.util.Map;
-
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
 public class AuthController {
 
-    @Autowired
     private final UserService userService;
-
-    @Autowired
-private OtpService otpService;
-
-@Autowired
-private SmsService smsService;
+    private final OtpService otpService;
+    private final SmsService smsService;
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
 
     @PostMapping("/register")
     public ResponseEntity<?> register(@RequestBody User request) {
@@ -55,7 +58,6 @@ private SmsService smsService;
             );
             return ResponseEntity.ok(response);
         } catch (RuntimeException e) {
-            // ✅ 401 with readable message instead of 403
             return ResponseEntity.status(401)
                     .body(Map.of("message", e.getMessage() != null
                             ? e.getMessage()
@@ -110,43 +112,83 @@ private SmsService smsService;
     }
 
     @PostMapping("/send-otp")
-public ResponseEntity<?> sendOtp(@RequestBody Map<String, String> body) {
+    public ResponseEntity<?> sendOtp(@RequestBody Map<String, String> body) {
 
-    String phone = body.get("phone");
+        String phone = body.get("phone");
 
-    if (phone == null || phone.isBlank()) {
-        return ResponseEntity.badRequest()
-                .body(Map.of("message", "Phone number is required"));
+        if (phone == null || phone.isBlank()) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Phone number is required"));
+        }
+
+        String otp = otpService.generateOtp(phone);
+        smsService.sendOtp(phone, otp);
+
+        return ResponseEntity.ok(Map.of("message", "OTP sent successfully"));
     }
 
-    String otp = otpService.generateOtp(phone);
+    @PostMapping("/verify-otp")
+    public ResponseEntity<?> verifyOtp(@RequestBody Map<String, String> body) {
 
-    smsService.sendOtp(phone, otp);
+        String phone = body.get("phone");
+        String otp   = body.get("otp");
 
-    return ResponseEntity.ok(Map.of("message", "OTP sent successfully"));
-}
+        if (phone == null || otp == null) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Phone and OTP required"));
+        }
 
-@PostMapping("/verify-otp")
-public ResponseEntity<?> verifyOtp(@RequestBody Map<String, String> body) {
+        boolean valid = otpService.verifyOtp(phone, otp);
 
-    String phone = body.get("phone");
-    String otp   = body.get("otp");
+        if (!valid) {
+            return ResponseEntity.status(401)
+                    .body(Map.of("message", "Invalid or expired OTP"));
+        }
 
-    if (phone == null || otp == null) {
-        return ResponseEntity.badRequest()
-                .body(Map.of("message", "Phone and OTP required"));
+        AuthResponse response = userService.otpLogin(phone);
+        return ResponseEntity.ok(response);
     }
 
-    boolean valid = otpService.verifyOtp(phone, otp);
+    @PutMapping("/change-password")
+    public ResponseEntity<?> changePassword(
+            @RequestBody ChangePasswordRequest request,
+            Principal principal) {
 
-    if (!valid) {
-        return ResponseEntity.status(401)
-                .body(Map.of("message", "Invalid or expired OTP"));
+        if (principal == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("message", "Unauthorized. Please log in again."));
+        }
+
+        String newPassword = request.getNewPassword();
+        if (newPassword == null || newPassword.length() < 8) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "New password must be at least 8 characters long."));
+        }
+
+        User user = userRepository.findByEmail(principal.getName())
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        // Regular email/password user: verify current password
+        if (user.getPassword() != null && !user.getPassword().isBlank()) {
+            if (request.getCurrentPassword() == null || request.getCurrentPassword().isBlank()) {
+                return ResponseEntity.badRequest()
+                        .body(Map.of("message", "Current password is required."));
+            }
+            if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                        .body(Map.of("message", "Current password is incorrect."));
+            }
+            if (passwordEncoder.matches(newPassword, user.getPassword())) {
+                return ResponseEntity.badRequest()
+                        .body(Map.of("message", "New password must be different from the current password."));
+            }
+        }
+
+        user.setPassword(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+
+        return ResponseEntity.ok(Map.of(
+                "message", "Password updated successfully."
+        ));
     }
-
-    AuthResponse response = userService.otpLogin(phone);
-
-    return ResponseEntity.ok(response);
-}
-
 }
