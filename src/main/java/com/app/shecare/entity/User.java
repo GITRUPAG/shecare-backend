@@ -2,17 +2,12 @@ package com.app.shecare.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
-import com.app.shecare.entity.Role;
-import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.fasterxml.jackson.annotation.JsonProperty;
-import com.app.shecare.entity.Profile;
 import java.util.ArrayList;
 import java.util.List;
-import com.app.shecare.entity.EmergencyContact;
-import com.app.shecare.entity.DailySymptomLog;
-import java.time.LocalDate;
-
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 @Entity
 @Table(name = "users",
@@ -32,7 +27,7 @@ public class User {
     private Long id;
 
     @Column(nullable = false, unique = true)
-        private String username;
+    private String username;
 
     // Login via Email or Phone
     @Column(nullable = false)
@@ -50,25 +45,46 @@ public class User {
     private Role role;
 
     @Column(name = "google_id")
-private String googleId;
+    private String googleId;
 
+    @Builder.Default
     @Column(nullable = false)
-private Boolean enabled = true;
+    private Boolean enabled = true;
 
-@Column(nullable = false)
-private Boolean emailVerified = false;
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean emailVerified = false;
 
-@Column(nullable = false)
-private Boolean phoneVerified = false;
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean phoneVerified = false;
 
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
 
-    // Automatically set timestamps
+    // Automatically set timestamps and non-null defaults
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();
+        if (deactivated == null) {
+            deactivated = false;
+        }
+        if (enabled == null) {
+            enabled = true;
+        }
+        if (emailVerified == null) {
+            emailVerified = false;
+        }
+        if (phoneVerified == null) {
+            phoneVerified = false;
+        }
+        if (isPremium == null) {
+            isPremium = false;
+        }
+        if (chatCountToday == null) {
+            chatCountToday = 0;
+        }
     }
 
     @PreUpdate
@@ -81,46 +97,49 @@ private Boolean phoneVerified = false;
     @JsonIgnore
     private Profile profile;
 
-    // Add inside User.java
-@OneToMany(mappedBy = "user", cascade = CascadeType.ALL)
-@JsonIgnore
-private List<EmergencyContact> emergencyContacts = new ArrayList<>();
+    @Builder.Default
+    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL)
+    @JsonIgnore
+    private List<EmergencyContact> emergencyContacts = new ArrayList<>();
 
-@OneToMany(mappedBy = "user")
-@JsonIgnore
-List<DailySymptomLog> symptomLogs = new ArrayList<>();
+    @Builder.Default
+    @OneToMany(mappedBy = "user")
+    @JsonIgnore
+    private List<DailySymptomLog> symptomLogs = new ArrayList<>();
 
-// 🔹 Premium Subscription
-@Column(name = "is_premium")
-private Boolean isPremium = false;
+    // 🔹 Premium Subscription
+    @Builder.Default
+    @Column(name = "is_premium")
+    private Boolean isPremium = false;
 
-@Column(name = "premium_expiry")
-private LocalDateTime premiumExpiry;
+    @Column(name = "premium_expiry")
+    private LocalDateTime premiumExpiry;
 
-// 🔹 Chat Limit Tracking
-@Column(name = "chat_count_today")
-private Integer chatCountToday = 0;
+    // 🔹 Chat Limit Tracking
+    @Builder.Default
+    @Column(name = "chat_count_today")
+    private Integer chatCountToday = 0;
 
-@Column(name = "last_chat_date")
-private LocalDate lastChatDate;
+    @Column(name = "last_chat_date")
+    private LocalDate lastChatDate;
 
-@OneToMany(mappedBy = "user", cascade = CascadeType.ALL)
-@JsonIgnore
-private List<Conversation> conversations = new ArrayList<>();
+    @Builder.Default
+    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL)
+    @JsonIgnore
+    private List<Conversation> conversations = new ArrayList<>();
 
-@Column(name = "deactivated", nullable = false)
-@Builder.Default
-private Boolean deactivated = false;
+    @Builder.Default
+    @Column(name = "deactivated", nullable = false)
+    private Boolean deactivated = false;
 
-public boolean isDeactivated() {
-    return Boolean.TRUE.equals(deactivated);
-}
+    @Column(name = "deleted_at")
+    private LocalDateTime deletedAt;
 
-@Column(name = "deleted_at")
-private LocalDateTime deletedAt;
+    public boolean isDeactivated() {
+        return Boolean.TRUE.equals(deactivated);
+    }
 
-public boolean isPendingDeletion() {
-    return deletedAt != null;
-}
-
+    public boolean isPendingDeletion() {
+        return deletedAt != null;
+    }
 }
