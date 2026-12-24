@@ -36,6 +36,20 @@ public class NotificationController {
         return ResponseEntity.ok().build();
     }
 
+    // 1b. UNREGISTER FCM TOKEN (on logout)
+@DeleteMapping("/unregister")
+public ResponseEntity<Void> unregisterToken(
+        @AuthenticationPrincipal CustomUserDetails userDetails,
+        @RequestBody Map<String, String> body) {
+
+    Long userId = userDetails.getUser().getId();
+    String token = body.get("fcmToken");
+
+    notificationService.unregisterToken(userId, token);
+
+    return ResponseEntity.ok().build();
+}
+
     // 2. GET ALL NOTIFICATIONS
     @GetMapping
     public List<NotificationEntity> getNotifications(

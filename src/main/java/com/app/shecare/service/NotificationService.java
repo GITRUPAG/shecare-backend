@@ -101,6 +101,21 @@ public class NotificationService {
         }
     }
 
+    @Transactional
+public void unregisterToken(Long userId, String fcmToken) {
+    if (fcmToken == null || fcmToken.isBlank()) {
+        return;
+    }
+
+    String trimmedToken = fcmToken.trim();
+    tokenRepository.findByFcmToken(trimmedToken).ifPresent(tokenEntity -> {
+        if (tokenEntity.getUserId().equals(userId)) {
+            tokenRepository.delete(tokenEntity);
+            log.info("Unregistered FCM token for user {}", userId);
+        }
+    });
+}
+
     public void checkAndNotify(Long userId, HealthMetric metric) {
         String alertMessage = buildAlertMessage(metric);
         if (alertMessage == null) return;
