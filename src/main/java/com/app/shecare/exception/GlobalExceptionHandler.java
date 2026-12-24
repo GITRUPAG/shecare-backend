@@ -1,3 +1,4 @@
+﻿
 package com.app.shecare.exception;
 
 import lombok.extern.slf4j.Slf4j;
@@ -15,7 +16,9 @@ import java.util.Map;
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(ValidationException.class)
-    public ResponseEntity> handleValidation(ValidationException ex) {
+    public ResponseEntity<Map<String, Object>> handleValidation(
+            ValidationException ex) {
+
         String message = (ex.getMessage() != null && !ex.getMessage().isBlank())
                 ? ex.getMessage()
                 : "Validation failed.";
@@ -29,7 +32,9 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(ResourceNotFoundException.class)
-    public ResponseEntity> handleNotFound(ResourceNotFoundException ex) {
+    public ResponseEntity<Map<String, Object>> handleNotFound(
+            ResourceNotFoundException ex) {
+
         String message = (ex.getMessage() != null && !ex.getMessage().isBlank())
                 ? ex.getMessage()
                 : "Requested resource was not found.";
@@ -43,7 +48,9 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
-    public ResponseEntity> handleDataIntegrity(DataIntegrityViolationException ex) {
+    public ResponseEntity<Map<String, Object>> handleDataIntegrity(
+            DataIntegrityViolationException ex) {
+
         log.error("Database constraint violation", ex);
 
         String details = ex.getMostSpecificCause() != null
@@ -51,6 +58,7 @@ public class GlobalExceptionHandler {
                 : "";
 
         String message = "Could not save your data. Please check your details and try again.";
+
         if (details.contains("email")) {
             message = "An account with this email already exists.";
         } else if (details.contains("username")) {
@@ -68,7 +76,9 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(Exception.class)
-    public ResponseEntity> handleGeneral(Exception ex) {
+    public ResponseEntity<Map<String, Object>> handleGeneral(
+            Exception ex) {
+
         log.error("Unhandled server exception", ex);
 
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
