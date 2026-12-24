@@ -40,13 +40,8 @@ public class AuthController {
 
     @PostMapping("/register")
     public ResponseEntity<?> register(@RequestBody User request) {
-        try {
-            String result = userService.register(request);
-            return ResponseEntity.ok(Map.of("message", result));
-        } catch (RuntimeException e) {
-            return ResponseEntity.status(400)
-                    .body(Map.of("message", e.getMessage()));
-        }
+        String result = userService.register(request);
+        return ResponseEntity.ok(Map.of("message", result));
     }
 
     @PostMapping("/login")
@@ -67,9 +62,6 @@ public class AuthController {
 
     @PostMapping("/google")
     public ResponseEntity<?> googleLogin(@RequestBody Map<String, String> body) {
-
-        System.out.println("🔐 Google login attempt received");
-
         String firebaseToken = body.get("token");
 
         if (firebaseToken == null || firebaseToken.isBlank()) {
@@ -77,11 +69,7 @@ public class AuthController {
                     .body(Map.of("message", "Firebase token is required"));
         }
 
-        System.out.println("Token received, length: " + firebaseToken.length());
-        System.out.println("Firebase apps initialized: " + com.google.firebase.FirebaseApp.getApps().size());
-
         try {
-            System.out.println("Verifying Firebase token...");
             FirebaseToken decoded = FirebaseAuth.getInstance().verifyIdToken(firebaseToken);
 
             String email    = decoded.getEmail();
@@ -89,25 +77,17 @@ public class AuthController {
             String googleId = decoded.getUid();
             String picture  = decoded.getPicture();
 
-            System.out.println("✅ Token verified for email: " + email);
-
             AuthResponse response = userService.googleLogin(email, name, googleId, picture);
-            System.out.println("✅ Google login successful for: " + email);
-
             return ResponseEntity.ok(response);
 
         } catch (FirebaseAuthException e) {
-            System.out.println("❌ FirebaseAuthException: " + e.getMessage());
             return ResponseEntity.status(401)
                     .body(Map.of("message", "Invalid or expired Google token"));
 
         } catch (Exception e) {
-            System.out.println("❌ Unexpected exception: " + e.getClass().getName());
-            System.out.println("❌ Message: " + e.getMessage());
             e.printStackTrace();
             return ResponseEntity.status(500)
-                    .body(Map.of("message", e.getMessage() != null
-                            ? e.getMessage() : "Internal server error"));
+                    .body(Map.of("message", "Could not complete Google sign in. Please try again."));
         }
     }
 
