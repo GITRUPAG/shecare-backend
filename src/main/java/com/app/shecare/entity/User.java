@@ -109,7 +109,12 @@ private LocalDate lastChatDate;
 private List<Conversation> conversations = new ArrayList<>();
 
 @Column(name = "deactivated", nullable = false)
-private boolean deactivated = false;
+@Builder.Default
+private Boolean deactivated = false;
+
+public boolean isDeactivated() {
+    return Boolean.TRUE.equals(deactivated);
+}
 
 @Column(name = "deleted_at")
 private LocalDateTime deletedAt;
