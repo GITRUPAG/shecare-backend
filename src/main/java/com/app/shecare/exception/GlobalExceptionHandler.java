@@ -1,4 +1,4 @@
-package com.app.shecare.exception;
+﻿package com.app.shecare.exception;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -21,9 +21,9 @@ public class GlobalExceptionHandler {
                 : "Validation failed.";
 
         return ResponseEntity.badRequest().body(Map.of(
-                "status",    400,
-                "error",     "Validation Failed",
-                "message",   message,
+                "status", 400,
+                "error", "Validation Failed",
+                "message", message,
                 "timestamp", LocalDateTime.now().toString()
         ));
     }
@@ -35,9 +35,9 @@ public class GlobalExceptionHandler {
                 : "Requested resource was not found.";
 
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
-                "status",    404,
-                "error",     "Not Found",
-                "message",   message,
+                "status", 404,
+                "error", "Not Found",
+                "message", message,
                 "timestamp", LocalDateTime.now().toString()
         ));
     }
@@ -60,9 +60,9 @@ public class GlobalExceptionHandler {
         }
 
         return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
-                "status",    409,
-                "error",     "Conflict",
-                "message",   message,
+                "status", 409,
+                "error", "Conflict",
+                "message", message,
                 "timestamp", LocalDateTime.now().toString()
         ));
     }
@@ -72,9 +72,9 @@ public class GlobalExceptionHandler {
         log.error("Unhandled server exception", ex);
 
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
-                "status",    500,
-                "error",     "Internal Server Error",
-                "message",   "Something went wrong. Please try again.",
+                "status", 500,
+                "error", "Internal Server Error",
+                "message", "Something went wrong. Please try again.",
                 "timestamp", LocalDateTime.now().toString()
         ));
     }
